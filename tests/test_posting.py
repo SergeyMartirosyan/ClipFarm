@@ -565,3 +565,14 @@ def test_reel_uses_the_fixed_cover_link_when_set(tmp_path):
     ig.publish_reel("https://pub-x.r2.dev/a.mp4", "c", cover_offset=7.5)
     container = [c for c in g.calls if c[1] == "/1789/media"][0][2]
     assert container["cover_url"] == "https://site.example/cover.jpg" and "thumb_offset" not in container
+
+
+def test_trial_upload_never_publishes(tmp_path):
+    g = Graph(statuses=("IN_PROGRESS", "FINISHED"))
+    ig, _, _ = _ig(tmp_path, g)
+    video = tmp_path / "c.mp4"
+    video.write_bytes(b"xx")
+    out = ig.trial_upload(video, {"media_type": "REELS", "caption": "test"}, "application/octet-stream")
+    assert out["container"] == "created" and out["upload"].startswith("HTTP 200") and out["processing"] == "FINISHED x"
+    assert g.uploaded[0]["content-type"] == "application/octet-stream"
+    assert not any(c[1] == "/1789/media_publish" for c in g.calls)

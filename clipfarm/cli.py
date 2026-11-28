@@ -8,6 +8,7 @@
     python -m clipfarm.cli retry-failed [--platform instagram]   (post failed ones again, right now)
     python -m clipfarm.cli make-cover <image>               (the cover used for every clip)
     python -m clipfarm.cli tiktok-login                     (once, to let ClipFarm post to TikTok)
+    python -m clipfarm.cli ig-diagnose [--clip N]           (why Instagram refuses a clip; never publishes)
 """
 
 from __future__ import annotations
@@ -256,6 +257,52 @@ def cmd_tiktok_login(_args) -> None:
     print("Allowed privacy for this account: " + ", ".join(info.get("privacy_level_options") or ["?"]))
 
 
+def cmd_ig_diagnose(args) -> None:
+    """Upload one clip to Instagram in a few variants without publishing, to see which one Meta
+    accepts (cover link or not, plain or minimal settings, content type)."""
+    import json as _json
+    from pathlib import Path
+
+    from .publish.instagram import Instagram, build_caption
+
+    cfg = load_config()
+    db = dbm.Database(cfg.db_path)
+    clip_id = args.clip
+    if not clip_id:
+        failed = db.failed_posts("instagram")
+        clip_id = failed[-1]["clip_id"] if failed else None
+    clip = db.get_clip(clip_id) if clip_id else None
+    if clip is None:
+        sys.exit("No clip given and no failed Instagram post found: use --clip N")
+    path = Path(clip["local_path"] or "")
+    if not path.exists():
+        sys.exit(f"Clip file is gone: {path}")
+    probe_out = __import__("subprocess").run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels,bit_rate:format=duration,size,bit_rate",
+         "-of", "json", str(path)], capture_output=True, text=True).stdout
+    info = _json.loads(probe_out or "{}")
+    fmt = info.get("format", {})
+    print(f"Clip {clip['id']}: {path.name}, {float(fmt.get('duration', 0)):.1f}s, {int(fmt.get('size', 0)) // 1024} KB")
+    for st in info.get("streams", []):
+        print("  ", {k: v for k, v in st.items() if v not in (None, "")})
+    ig = Instagram(cfg, db)
+    caption = build_caption(clip["caption"] or clip["title"], clip["hashtags"], cfg.caption_suffix)
+    variants = [
+        ("as ClipFarm posts it", ig._container_params(caption, clip["cover_offset"]), None),
+        ("without the cover link", {"media_type": "REELS", "caption": caption, "share_to_feed": "true",
+                                     "thumb_offset": str(int((clip["cover_offset"] or 0) * 1000))}, None),
+        ("minimal (no cover, short caption)", {"media_type": "REELS", "caption": "test"}, None),
+        ("minimal + octet-stream content type", {"media_type": "REELS", "caption": "test"}, "application/octet-stream"),
+    ]
+    print("\nTrying uploads (nothing gets published):")
+    for name, params, ctype in variants:
+        result = ig.trial_upload(path, params, ctype)
+        print(f"\n- {name}")
+        for k, v in result.items():
+            print(f"    {k}: {v}")
+
+
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)  # `> run.log` would otherwise buffer status lines
     setup_logging()
@@ -291,6 +338,10 @@ def main() -> None:
 
     tk = sub.add_parser("tiktok-login", help="Let ClipFarm post to your TikTok account (once)")
     tk.set_defaults(func=cmd_tiktok_login)
+
+    g = sub.add_parser("ig-diagnose", help="Why Instagram refuses a clip (uploads test copies, never publishes)")
+    g.add_argument("--clip", type=int)
+    g.set_defaults(func=cmd_ig_diagnose)
 
     c = sub.add_parser("cleanup", help="Delete clips older than the retention window")
     c.set_defaults(func=cmd_cleanup)

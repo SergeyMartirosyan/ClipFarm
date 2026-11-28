@@ -268,6 +268,38 @@ class Instagram:
             on_container(container)  # only once the video is in: an empty container is useless later
         return self._finish(container)
 
+    def trial_upload(self, path: Path, params: dict, content_type: str | None = None,
+                     wait: float = 120) -> dict:
+        """Diagnostics: create a container with `params`, send the file, wait for Instagram's
+        verdict, and stop there. Never publishes (an unpublished container expires by itself)."""
+        out: dict = {}
+        try:
+            body = self._request("POST", f"{self.base}/{self.user_id()}/media", params | {"upload_type": "resumable"})
+        except InstagramError as exc:
+            return {"container": f"refused: {exc}"}
+        container = body["id"]
+        uri = body.get("uri") or RUPLOAD.format(version=RUPLOAD_VERSION, container=container)
+        out["container"] = "created"
+        data = path.read_bytes()
+        headers = {"Authorization": f"OAuth {self.token}", "offset": "0", "file_size": str(len(data))}
+        if content_type:
+            headers["Content-Type"] = content_type
+        try:
+            resp = self.http.post(uri, content=data, headers=headers, timeout=httpx.Timeout(600.0))
+            out["upload"] = f"HTTP {resp.status_code} {' '.join(resp.text.split())[:300]}"
+        except httpx.HTTPError as exc:
+            out["upload"] = f"network: {exc.__class__.__name__}"
+            return out
+        if resp.status_code >= 400:
+            return out
+        deadline = self._clock() + wait
+        while True:
+            st = self._request("GET", f"{self.base}/{container}", {"fields": "status_code,status"})
+            out["processing"] = f"{st.get('status_code')} {st.get('status') or ''}".strip()
+            if st.get("status_code") in ("FINISHED", "ERROR", "EXPIRED") or self._clock() > deadline:
+                return out
+            self._sleep(POLL_INTERVAL)
+
     def _finish(self, container: str) -> tuple[str, str]:
         deadline = self._clock() + POLL_TIMEOUT
         while True:
