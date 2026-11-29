@@ -576,3 +576,14 @@ def test_trial_upload_never_publishes(tmp_path):
     assert out["container"] == "created" and out["upload"].startswith("HTTP 200") and out["processing"] == "FINISHED x"
     assert g.uploaded[0]["content-type"] == "application/octet-stream"
     assert not any(c[1] == "/1789/media_publish" for c in g.calls)
+
+
+def test_direct_upload_never_sends_the_cover_link(tmp_path):
+    g = Graph()
+    ig, _, _ = _ig(tmp_path, g)
+    ig.cfg = dataclasses.replace(ig.cfg, cover_image_url="https://site.example/cover.jpg")
+    video = tmp_path / "c.mp4"
+    video.write_bytes(b"xx")
+    ig.publish_reel_file(video, "c", cover_offset=7.5)
+    container = [c for c in g.calls if c[1] == "/1789/media" and c[0] == "POST"][0][2]
+    assert "cover_url" not in container and container["thumb_offset"] == "7500"

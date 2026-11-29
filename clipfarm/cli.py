@@ -289,7 +289,8 @@ def cmd_ig_diagnose(args) -> None:
     ig = Instagram(cfg, db)
     caption = build_caption(clip["caption"] or clip["title"], clip["hashtags"], cfg.caption_suffix)
     variants = [
-        ("as ClipFarm posts it", ig._container_params(caption, clip["cover_offset"]), None),
+        ("as ClipFarm posts it", ig._container_params(caption, clip["cover_offset"], cover_link=False), None),
+        ("with the cover link", ig._container_params(caption, clip["cover_offset"]), None),
         ("without the cover link", {"media_type": "REELS", "caption": caption, "share_to_feed": "true",
                                      "thumb_offset": str(int((clip["cover_offset"] or 0) * 1000))}, None),
         ("minimal (no cover, short caption)", {"media_type": "REELS", "caption": "test"}, None),

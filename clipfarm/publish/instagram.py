@@ -218,9 +218,12 @@ class Instagram:
                              {"fields": "id,permalink", "limit": "1"}).get("data") or [{}]
         return str(rows[0].get("id", "")), rows[0].get("permalink", "")
 
-    def _container_params(self, caption: str, cover_offset: float | None) -> dict:
+    def _container_params(self, caption: str, cover_offset: float | None, cover_link: bool = True) -> dict:
+        """cover_link=False for direct file uploads: Instagram refuses the upload of a container
+        that has a cover_url (ProcessingFailedError every time; the same file goes through without
+        it), so those use a frame of the video as the cover."""
         params = {"media_type": "REELS", "caption": caption, "share_to_feed": "true"}
-        if self.cfg.cover_image_url:
+        if cover_link and self.cfg.cover_image_url:
             params["cover_url"] = self.cfg.cover_image_url  # the fixed cover wins over a video frame
         elif cover_offset is not None:
             params["thumb_offset"] = str(int(cover_offset * 1000))
@@ -239,7 +242,7 @@ class Instagram:
     def publish_reel_file(self, path: Path, caption: str, cover_offset: float | None = None,
                           on_container=None) -> tuple[str, str]:
         """Sends the file from this machine (resumable upload): no public URL needed."""
-        params = self._container_params(caption, cover_offset) | {"upload_type": "resumable"}
+        params = self._container_params(caption, cover_offset, cover_link=False) | {"upload_type": "resumable"}
         body = self._request("POST", f"{self.base}/{self.user_id()}/media", params)
         container = body["id"]
         uri = body.get("uri") or RUPLOAD.format(version=RUPLOAD_VERSION, container=container)
