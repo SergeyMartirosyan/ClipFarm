@@ -7,3 +7,4 @@ data/
 *.mp4
 *.wav
 *.onnx
+*.log

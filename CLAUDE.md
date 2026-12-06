@@ -96,6 +96,9 @@ restarting the worker so you don't throw away a long job without telling the gro
   after 7 days → `youtube-login` again. The fixed thumbnail needs a verified channel.
 - **YouTube downloads** need `data/youtube_cookies.txt` (from a spare Google account) + deno; when
   they fail with "Sign in to confirm you're not a bot", the cookies need re-exporting.
+  YouTube PO tokens come from `clipfarm-pot` (bgutil server 2.0.2 on 127.0.0.1:4416, code in
+  `~/bgutil-pot/server`, unit file `deploy/clipfarm-pot.service`); its version must match the
+  `bgutil-ytdlp-pot-provider` pin in requirements.txt. Not installed by `deploy/setup.sh`.
 - **TikTok**: posts arrive as drafts in the TikTok app inbox until TikTok audits the app.
 - **Long streams**: split into parts automatically; a part that failed can be resent as
   `<link> 2:00:00-4:01:00` in the group.

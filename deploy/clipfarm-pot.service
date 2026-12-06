@@ -1,0 +1,14 @@
+[Unit]
+Description=ClipFarm YouTube PO token server (bgutil 2.0.2, localhost:4416)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/bgutil-pot/server
+ExecStart=/home/ubuntu/.local/node/bin/node build/main.js --port 4416
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
