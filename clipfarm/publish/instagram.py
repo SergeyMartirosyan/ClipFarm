@@ -41,6 +41,11 @@ HASHTAG_LIMIT = 30
 TRANSIENT_CODES = {1, 2, 4, 17, 32, 341, 613, 9004, 2207001, 2207003}
 
 
+# Reel insights. "views" replaced "plays" in 2025; older API versions only know "plays".
+INSIGHT_METRICS = ("views,reach,likes,comments,shares,saved,ig_reels_avg_watch_time",
+                   "plays,reach,likes,comments,shares,saved,ig_reels_avg_watch_time")
+PERMISSION_CODES = {3, 10, 200}  # the token lacks the insights permission
+
 RUPLOAD = "https://rupload.facebook.com/ig-api-upload/{version}/{container}"
 RUPLOAD_VERSION = "v21.0"        # only used if the container response carries no upload "uri"
 
@@ -167,6 +172,63 @@ class Instagram:
         raise InstagramError("This token starts with EAA: put the Instagram account id in .env as "
                              "INSTAGRAM_USER_ID (the number under the account in the Meta dashboard)",
                              transient=False)
+
+    # -- stats --------------------------------------------------------------------------------
+
+    def fetch_stats(self, ids: list[str]) -> tuple[dict[str, dict], str]:
+        """Numbers per media id ({} when Instagram has nothing for it, e.g. deleted) and a note for
+        the group when the token can't read insights (then only likes and comments are read).
+        A temporary error stops the round; ids left out are tried again next time."""
+        out: dict[str, dict] = {}
+        note = ""
+        insights = True
+        for mid in ids:
+            try:
+                if insights:
+                    try:
+                        out[mid] = self._insights(mid)
+                        continue
+                    except InstagramError as exc:
+                        if exc.transient or exc.code == 190:
+                            raise
+                        if exc.code not in PERMISSION_CODES:
+                            out[mid] = {}  # gone, or not a Reel
+                            continue
+                        insights = False
+                        perm = "instagram_manage_insights" if self.facebook_token else "instagram_business_manage_insights"
+                        note = (f"Instagram views and watch time need the {perm} permission: generate a new "
+                                "token with it in the Meta dashboard and put it in .env (see README, 'Stats')")
+                data = self._request("GET", f"{self.base}/{mid}", {"fields": "like_count,comments_count"})
+                out[mid] = {"likes": data.get("like_count"), "comments": data.get("comments_count")}
+            except InstagramError as exc:
+                if exc.transient or exc.code == 190:
+                    log.warning("Instagram stats stopped after %d of %d posts: %s", len(out), len(ids), exc)
+                    if exc.code == 190:
+                        note = note or f"Instagram stats: {exc}"
+                    return out, note
+                out[mid] = {}
+        return out, note
+
+    def _insights(self, media_id: str) -> dict:
+        metrics = self.db.kv_get("ig_insight_metrics") or INSIGHT_METRICS[0]
+        try:
+            data = self._request("GET", f"{self.base}/{media_id}/insights", {"metric": metrics})
+        except InstagramError as exc:
+            other = next(m for m in INSIGHT_METRICS if m != metrics)
+            if exc.code != 100 or "metric" not in str(exc).lower():
+                raise
+            data = self._request("GET", f"{self.base}/{media_id}/insights", {"metric": other})
+            self.db.kv_set("ig_insight_metrics", other)
+        vals = {}
+        for m in data.get("data") or []:
+            if m.get("values"):
+                vals[m.get("name")] = (m["values"][0] or {}).get("value")
+            else:
+                vals[m.get("name")] = (m.get("total_value") or {}).get("value")
+        watch_ms = vals.get("ig_reels_avg_watch_time")
+        return {"views": vals.get("views", vals.get("plays")), "reach": vals.get("reach"), "likes": vals.get("likes"),
+                "comments": vals.get("comments"), "shares": vals.get("shares"), "saves": vals.get("saved"),
+                "avg_watch_s": round(watch_ms / 1000, 1) if isinstance(watch_ms, (int, float)) else None}
 
     def publishing_limit(self) -> dict:
         data = self._request("GET", f"{self.base}/{self.user_id()}/content_publishing_limit",

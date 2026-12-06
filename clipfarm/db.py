@@ -86,6 +86,21 @@ CREATE TABLE IF NOT EXISTS posts (
     UNIQUE (clip_id, platform)
 );
 
+-- Latest numbers per published post, read back from the platform by the poster (analytics.py).
+CREATE TABLE IF NOT EXISTS post_stats (
+    post_id      INTEGER PRIMARY KEY REFERENCES posts(id),
+    fetched_at   REAL NOT NULL,
+    views        INTEGER,
+    likes        INTEGER,
+    comments     INTEGER,
+    shares       INTEGER,
+    saves        INTEGER,
+    reach        INTEGER,
+    subs_gained  INTEGER,
+    avg_view_pct REAL,
+    avg_watch_s  REAL
+);
+
 CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -389,6 +404,55 @@ class Database:
         at the very last call, so a retry rarely duplicates)."""
         with self.connect() as con:
             return con.execute("UPDATE posts SET status = 'scheduled' WHERE status = 'posting'").rowcount
+
+    # ---- post stats -----------------------------------------------------------------
+
+    STAT_FIELDS = ("views", "likes", "comments", "shares", "saves", "reach", "subs_gained", "avg_view_pct",
+                   "avg_watch_s")
+
+    def posts_needing_stats(self, platform: str, now: float, limit: int = 50, force: bool = False) -> list[sqlite3.Row]:
+        """Published posts whose numbers are due for a refresh, never-read ones first: every 6 h in
+        a post's first 2 days, then daily up to 30 days old. Older posts keep their last numbers."""
+        young, max_age = 2 * 86400, 30 * 86400
+        every_young, every_old = (0, 0) if force else (6 * 3600 - 600, 24 * 3600 - 600)
+        with self.connect() as con:
+            return con.execute(
+                "SELECT posts.*, post_stats.fetched_at AS fetched_at FROM posts "
+                "LEFT JOIN post_stats ON post_stats.post_id = posts.id "
+                "WHERE posts.platform = ? AND posts.status = 'posted' AND COALESCE(posts.external_id, '') != '' "
+                "AND (post_stats.fetched_at IS NULL OR (posts.posted_at >= ? AND post_stats.fetched_at <= ? - "
+                "CASE WHEN posts.posted_at >= ? THEN ? ELSE ? END)) "
+                "ORDER BY post_stats.fetched_at IS NOT NULL, post_stats.fetched_at, posts.id LIMIT ?",
+                (platform, now - max_age, now, now - young, every_young, every_old, limit),
+            ).fetchall()
+
+    def save_post_stats(self, post_id: int, fetched_at: float, **stats: Any) -> None:
+        """Numbers missing from this read (None) keep their earlier value."""
+        cols = self.STAT_FIELDS
+        vals = [stats.get(c) for c in cols]
+        with self.connect() as con:
+            con.execute(
+                f"INSERT INTO post_stats (post_id, fetched_at, {', '.join(cols)}) "
+                f"VALUES (?, ?, {', '.join('?' for _ in cols)}) "
+                f"ON CONFLICT(post_id) DO UPDATE SET fetched_at = excluded.fetched_at, "
+                + ", ".join(f"{c} = COALESCE(excluded.{c}, post_stats.{c})" for c in cols),
+                (post_id, fetched_at, *vals),
+            )
+
+    def stats_rows(self, since: float) -> list[sqlite3.Row]:
+        """One row per post published since `since`, with its clip, job and latest numbers."""
+        stat_cols = ", ".join(f"post_stats.{c} AS {c}" for c in self.STAT_FIELDS)
+        with self.connect() as con:
+            return con.execute(
+                "SELECT posts.id AS post_id, posts.platform, posts.posted_at, posts.url, "
+                "clips.id AS clip_id, clips.title, clips.overlay_text, clips.layout, clips.start, clips.end, "
+                "clips.text_choice, clips.final_score, jobs.uploader, jobs.source_title, "
+                f"post_stats.fetched_at AS fetched_at, {stat_cols} "
+                "FROM posts JOIN clips ON clips.id = posts.clip_id JOIN jobs ON jobs.id = clips.job_id "
+                "LEFT JOIN post_stats ON post_stats.post_id = posts.id "
+                "WHERE posts.status = 'posted' AND posts.posted_at >= ? ORDER BY posts.posted_at, posts.id",
+                (since,),
+            ).fetchall()
 
     # ---- llm usage ------------------------------------------------------------
 

@@ -125,6 +125,20 @@ async def cmd_stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(text)
 
 
+async def cmd_views(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/views [days]: how posted clips do (numbers the poster reads back every few hours)."""
+    from . import analytics
+
+    db = _db(ctx)
+    cfg = ctx.bot_data["cfg"]
+    days = 7
+    if ctx.args and ctx.args[0].isdigit():
+        days = max(1, min(365, int(ctx.args[0])))
+    text = analytics.report(db.stats_rows(time.time() - days * 86400), days, cfg.post_tz, analytics.notes(db))
+    for i in range(0, len(text), 4000):  # Telegram's message limit
+        await update.effective_message.reply_text(text[i:i + 4000], disable_web_page_preview=True)
+
+
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     db = _db(ctx)
     cfg = ctx.bot_data["cfg"]
@@ -415,6 +429,7 @@ def main() -> None:
     app.add_handler(CommandHandler("queue", cmd_queue, filters=owner))
     app.add_handler(CommandHandler("stats", cmd_stats, filters=owner))
     app.add_handler(CommandHandler("schedule", cmd_schedule, filters=owner))
+    app.add_handler(CommandHandler("views", cmd_views, filters=owner))
     app.add_handler(MessageHandler(owner & filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(CallbackQueryHandler(on_button))
 

@@ -104,6 +104,7 @@ class Config:
     youtube_privacy: str
     youtube_category: str
     posts_per_day: int
+    stats_every_hours: float
     post_window: str
     post_tz: str
     caption_suffix: str
@@ -220,6 +221,7 @@ def load_config(env_file: str | None = None) -> Config:
         youtube_privacy=_str("YOUTUBE_PRIVACY", "public"),
         youtube_category=_str("YOUTUBE_CATEGORY", "20"),
         posts_per_day=_int("POSTS_PER_DAY", 15),
+        stats_every_hours=_float("STATS_EVERY_HOURS", 2.0),
         post_window=_str("POST_WINDOW", "10:00-23:00"),
         post_tz=_str("POST_TZ", "Asia/Yerevan"),
         caption_suffix=_str("CAPTION_SUFFIX"),

@@ -31,6 +31,7 @@ Telegram link ─► yt-dlp ─► transcript ─► signals + LLM judge ─► 
 | Game-sound tagging (YAMNet: gunfire, explosions, crowd, laughing, screaming) | ✅ |
 | Viewer clips without a Twitch app (public route), chat replay retries + partial coverage | ✅ |
 | Dead air trimmed from clip openings (only when quiet and no game sounds) | ✅ |
+| Stats: views, % watched, likes/shares read back from YouTube and Instagram; /views report of what works | ✅ |
 | On-screen text (ELIMINATED, VICTORY…) | ⏳ |
 
 ## How clips are picked
@@ -200,6 +201,33 @@ Clip times shown in Telegram are always times in the full stream.
 - `data/clips/job-N/clip-XX.mp4` (+ `.preview.mp4`): kept `LOCAL_RETENTION_DAYS` days for posting.
 - R2 `clips/YYYY-MM-DD/job-N/clip-XX.mp4` + `.json` metadata: deleted after `R2_RETENTION_DAYS` days (the worker runs cleanup every 6 h).
 
+## Stats
+
+The poster reads the numbers of every posted clip back from the platforms (every `STATS_EVERY_HOURS`,
+default 2): every 6 h in a post's first two days, then daily until it is 30 days old. `/views [days]`
+in Telegram shows totals per platform, the best and weakest clips, and the median views per layout,
+length, posting hour, text option and streamer. For the whole table (to paste to Claude or a
+spreadsheet):
+
+```bash
+.venv/bin/python -m clipfarm.cli views --csv              # last 30 days; --days N to change
+.venv/bin/python -m clipfarm.cli views --refresh          # read the latest numbers first
+```
+
+Read-only: nothing is posted or changed. What each platform needs:
+
+- **YouTube views, likes, comments**: nothing extra, the upload login can read them.
+- **YouTube watch time, % watched, subscribers gained, shares**: in Google Cloud turn on the
+  **YouTube Analytics API** (APIs & Services > Library) for ClipFarm's project, then run
+  `youtube-login` again and tick every box. Restart the poster afterwards.
+- **Instagram views, reach, shares, saves, watch time**: the token needs the insights permission
+  (`instagram_manage_insights` for EAA tokens, `instagram_business_manage_insights` for IGAA ones).
+  Generate a new token in the Meta dashboard with it and replace `INSTAGRAM_ACCESS_TOKEN` in `.env`,
+  then restart the poster. Without it only likes and comments are read.
+- **TikTok**: no numbers while posts arrive as drafts.
+
+Missing permissions show up as ⚠️ lines under `/views`.
+
 ## Tests
 
 ```bash
@@ -216,12 +244,13 @@ clipfarm/
 ├── worker.py        job loop, Telegram notifications, cleanup
 ├── cli.py           run the pipeline without Telegram
 ├── config.py        .env settings
-├── db.py            SQLite: jobs, clips, llm_usage, kv
+├── db.py            SQLite: jobs, clips, posts, post_stats, llm_usage, kv
 ├── messages.py      Telegram texts + buttons
 ├── notify.py        tiny sync Telegram client for the worker
 ├── media.py         ffmpeg/ffprobe helpers, scene cuts
 ├── storage.py       R2 upload + retention, local cleanup
-├── poster.py        publishes approved clips at their slots
+├── poster.py        publishes approved clips at their slots, reads their stats back
+├── analytics.py     post stats: collecting, /views report, CSV
 ├── publish/
 │   ├── schedule.py    posting slots
 │   ├── instagram.py   Instagram Reels client

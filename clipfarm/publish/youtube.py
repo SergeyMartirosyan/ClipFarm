@@ -34,7 +34,11 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 THUMBNAIL_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
-SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+ANALYTICS_URL = "https://youtubeanalytics.googleapis.com/v2/reports"
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"   # watch time, % watched
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
+          + ANALYTICS_SCOPE)
+ANALYTICS_METRICS = "views,averageViewDuration,averageViewPercentage,subscribersGained,shares"
 REDIRECT_URI = "http://127.0.0.1:8765/"
 TITLE_LIMIT = 100
 DESCRIPTION_LIMIT = 4900
@@ -124,6 +128,13 @@ def _trim_tags(tags: list[str]) -> list[str]:
         out.append(t)
         total += cost
     return out
+
+
+def _num(value, kind=int):
+    try:
+        return None if value is None else kind(float(value)) if kind is int else kind(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def clean_title(title: str) -> str:
@@ -251,6 +262,69 @@ class YouTube:
         thumb_note = self.set_thumbnail(vid)
         note = "\n".join(n for n in (note, thumb_note) if n)
         return Published(id=vid, url=f"https://youtube.com/shorts/{vid}", note=note, extra={"privacy": got})
+
+    # -- stats ------------------------------------------------------------------------------------
+
+    def has_scope(self, scope: str) -> bool:
+        """Whether the saved login granted `scope` (logins made before it was added didn't)."""
+        try:
+            return scope in json.loads(self.cfg.youtube_token_path.read_text()).get("scope", "").split()
+        except (OSError, ValueError):
+            return False
+
+    def fetch_stats(self, ids: list[str]) -> tuple[dict[str, dict], str]:
+        """Numbers per video id ({} for a video YouTube no longer returns, e.g. deleted) and a note
+        for the group when some numbers can't be read. Views/likes/comments come from the Data API
+        (the upload login is enough); watch time and % watched from the Analytics API, which needs
+        ANALYTICS_SCOPE and the API turned on in Google Cloud. Analytics lags by a day or two."""
+        out: dict[str, dict] = {}
+        for i in range(0, len(ids), 50):
+            chunk = ids[i:i + 50]
+            items = self._call("GET", f"{API}/videos", params={"part": "statistics", "id": ",".join(chunk),
+                                                               "maxResults": "50"}).json().get("items") or []
+            for vid in chunk:
+                out[vid] = {}
+            for it in items:
+                st = it.get("statistics") or {}
+                out[it["id"]] = {"views": _num(st.get("viewCount")), "likes": _num(st.get("likeCount")),
+                                 "comments": _num(st.get("commentCount"))}
+        if not self.has_scope(ANALYTICS_SCOPE):
+            return out, ("YouTube watch time (% watched) needs one more permission: run youtube-login again "
+                         "(see README, 'Stats')")
+        try:
+            for vid, row in self._analytics(list(out)).items():
+                out.setdefault(vid, {}).update(row)
+        except PublishError as exc:
+            text = str(exc)
+            if "accessNotConfigured" in text or "has not been used" in text or "disabled" in text:
+                return out, ("YouTube watch time: turn on the 'YouTube Analytics API' in Google Cloud "
+                             "(APIs & Services > Library) for ClipFarm's project")
+            if exc.code in (401, 403):
+                return out, f"YouTube watch time: permission refused, run youtube-login again ({text})"
+            if exc.transient:
+                raise
+            return out, f"YouTube watch time couldn't be read: {text}"
+        return out, ""
+
+    def _analytics(self, ids: list[str]) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        today = time.strftime("%Y-%m-%d", time.gmtime(self._clock()))
+        for i in range(0, len(ids), 50):
+            chunk = ids[i:i + 50]
+            body = self._call("GET", ANALYTICS_URL, params={
+                "ids": "channel==MINE", "startDate": "2020-01-01", "endDate": today, "metrics": ANALYTICS_METRICS,
+                "dimensions": "video", "filters": "video==" + ",".join(chunk), "sort": "-views",
+                "maxResults": "200"}).json()
+            names = [h.get("name") for h in body.get("columnHeaders") or []]
+            for values in body.get("rows") or []:
+                row = dict(zip(names, values))
+                out[str(row.get("video"))] = {
+                    "avg_watch_s": _num(row.get("averageViewDuration"), float),
+                    "avg_view_pct": _num(row.get("averageViewPercentage"), float),
+                    "subs_gained": _num(row.get("subscribersGained")),
+                    "shares": _num(row.get("shares")),
+                }
+        return out
 
     def set_thumbnail(self, video_id: str) -> str:
         """The fixed cover image as the video's thumbnail. Never fails the post: returns a note."""

@@ -13,6 +13,7 @@ import signal
 import time
 from pathlib import Path
 
+from . import analytics
 from . import db as dbm
 from .config import load_config
 from .logsetup import setup_logging
@@ -43,6 +44,7 @@ class Poster:
         self._clock = clock
         self.running = True
         self.last_maintenance = 0.0
+        self.last_stats = 0.0
 
     # -- helpers --------------------------------------------------------------------------------
 
@@ -181,7 +183,21 @@ class Poster:
         due = self.db.due_posts(self._clock())
         for row in due:
             self.post(row)
+        every = self.cfg.stats_every_hours * 3600
+        if every > 0 and self._clock() - self.last_stats > every:
+            self.collect_stats()
         return len(due)
+
+    def collect_stats(self, force: bool = False) -> dict[str, int]:
+        """Read views etc. of published posts back (analytics.py). Never raises."""
+        self.last_stats = self._clock()
+        platforms = list(self.publishers) if self._fixed_publishers else self.cfg.post_platforms
+        try:
+            return analytics.collect(self.db, self.publisher, platforms, clock=self._clock,
+                                     limit=200 if force else 50, force=force)
+        except Exception:
+            log.exception("Reading stats failed")
+            return {}
 
     def run(self) -> None:
         n = self.db.requeue_stuck_posts()

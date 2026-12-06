@@ -9,6 +9,7 @@
     python -m clipfarm.cli make-cover <image>               (the cover used for every clip)
     python -m clipfarm.cli tiktok-login                     (once, to let ClipFarm post to TikTok)
     python -m clipfarm.cli ig-diagnose [--clip N]           (why Instagram refuses a clip; never publishes)
+    python -m clipfarm.cli views [--days N] [--csv] [--refresh]  (how posted clips do; read-only)
 """
 
 from __future__ import annotations
@@ -114,7 +115,8 @@ def cmd_youtube_login(_args) -> None:
     login = yt.new_login()
     print("1. Open this link in your browser (on any computer) and sign in with the Google account")
     print("   that owns the YouTube channel. If Google asks which channel, pick the one to post to.")
-    print("   'Google hasn't verified this app' is expected: Advanced > Go to ... (unsafe) > Continue.\n")
+    print("   'Google hasn't verified this app' is expected: Advanced > Go to ... (unsafe) > Continue.")
+    print("   If Google shows checkboxes, tick all of them (upload, view, YouTube Analytics reports).\n")
     print(yt.auth_url(client[0], login))
     print("\n2. After you allow access, the browser ends on a page that doesn't load (127.0.0.1:8765).")
     print("   That's expected. Copy the WHOLE address from the address bar and paste it here.\n")
@@ -134,6 +136,8 @@ def cmd_youtube_login(_args) -> None:
     except PublishError as exc:
         sys.exit(f"Login failed: {exc}")
     print(f"\nLogged in. Shorts will go to the channel: {channel['title']}")
+    if yt.ANALYTICS_SCOPE not in token.get("scope", "").split():
+        print("Note: the YouTube Analytics box wasn't ticked, so /views will show views but not watch time.")
     print("Approved clips are now booked for YouTube too (no restart needed).")
 
 
@@ -304,6 +308,24 @@ def cmd_ig_diagnose(args) -> None:
             print(f"    {k}: {v}")
 
 
+def cmd_views(args) -> None:
+    import time
+
+    from . import analytics
+    from .poster import Poster
+
+    cfg = load_config()
+    db = dbm.Database(cfg.db_path)
+    if args.refresh:
+        got = Poster(cfg=cfg, db=db, tg=False).collect_stats(force=True)
+        print("Read stats: " + (", ".join(f"{p} {n}" for p, n in got.items()) or "nothing to read"), file=sys.stderr)
+    rows = db.stats_rows(time.time() - args.days * 86400)
+    if args.csv:
+        sys.stdout.write(analytics.to_csv(rows, cfg.post_tz))
+    else:
+        print(analytics.report(rows, args.days, cfg.post_tz, analytics.notes(db)))
+
+
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)  # `> run.log` would otherwise buffer status lines
     setup_logging()
@@ -343,6 +365,12 @@ def main() -> None:
     g = sub.add_parser("ig-diagnose", help="Why Instagram refuses a clip (uploads test copies, never publishes)")
     g.add_argument("--clip", type=int)
     g.set_defaults(func=cmd_ig_diagnose)
+
+    v = sub.add_parser("views", help="How posted clips do: views, % watched, what works (read-only)")
+    v.add_argument("--days", type=int, default=30, help="Posts of the last N days (default 30)")
+    v.add_argument("--csv", action="store_true", help="Every clip as CSV (to paste to Claude or a spreadsheet)")
+    v.add_argument("--refresh", action="store_true", help="Read the latest numbers from the platforms first")
+    v.set_defaults(func=cmd_views)
 
     c = sub.add_parser("cleanup", help="Delete clips older than the retention window")
     c.set_defaults(func=cmd_cleanup)

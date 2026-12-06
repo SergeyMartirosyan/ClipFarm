@@ -23,9 +23,9 @@ plus a hook-free master for swapping text) → Telegram.
 
 | Service | What it does |
 |---|---|
-| `clipfarm-bot` | Telegram bot in the group: links in, ✅ Post / ✏️ / ⏭ / 1️⃣2️⃣3️⃣ buttons, /queue /stats /schedule |
+| `clipfarm-bot` | Telegram bot in the group: links in, ✅ Post / ✏️ / ⏭ / 1️⃣2️⃣3️⃣ buttons, /queue /stats /schedule /views |
 | `clipfarm-worker` | Processes jobs one at a time (download → clips). A job can run for an hour or more |
-| `clipfarm-poster` | Publishes approved clips at their scheduled slots, reports in Telegram |
+| `clipfarm-poster` | Publishes approved clips at their scheduled slots, reports in Telegram, reads post stats back |
 
 ```bash
 systemctl is-active clipfarm-bot clipfarm-worker clipfarm-poster
@@ -50,6 +50,7 @@ restarting the worker so you don't throw away a long job without telling the gro
 .venv/bin/python -m clipfarm.cli youtube-login       # interactive: the owner pastes a URL back
 .venv/bin/python -m clipfarm.cli tiktok-login        # interactive, same idea
 .venv/bin/python -m clipfarm.cli make-cover data/art.jpg       # the fixed YouTube thumbnail
+.venv/bin/python -m clipfarm.cli views [--csv] [--refresh]    # how posted clips do (read-only)
 .venv/bin/pytest -q                                  # tests (~200, 1.5-3 min); see the note below
 ```
 
@@ -76,7 +77,8 @@ restarting the worker so you don't throw away a long job without telling the gro
 
 **Fine without asking**
 - Reading code, logs, `check`, `git status`/`git log`/`git diff`, `git pull`, running tests,
-  `section` download tests, `ig-diagnose`, restarting the bot, `retry-failed` for posts that failed.
+  `section` download tests, `ig-diagnose`, restarting the bot, `retry-failed` for posts that failed,
+  `views` (also with `--refresh`: it only reads numbers).
 - Running the tests, **but only if `tests/conftest.py` exists**. It keeps them off the real
   `.env` and `data/`. Without it (29 Nov 2026, jobs #65–#68) the tests claimed real queued jobs and
   deleted the download the worker was busy with. Never remove that file. If it's missing, don't run
@@ -105,7 +107,7 @@ restarting the worker so you don't throw away a long job without telling the gro
 
 ## Where things are
 
-- `data/clipfarm.db` (SQLite: jobs, clips, posts, kv), `data/clips/job-N/try-M/clip-XX.mp4`
+- `data/clipfarm.db` (SQLite: jobs, clips, posts, post_stats, kv), `data/clips/job-N/try-M/clip-XX.mp4`
   (+ `.preview.mp4`, `.base.mp4` hook-free master), `data/work/` (downloads, transcripts),
   `data/cover.jpg`, token files. Local clips are deleted after `LOCAL_RETENTION_DAYS`.
 - Website for TikTok/Instagram cover: Cloudflare (`losclipos.sergeymartirosyan7438.workers.dev`),
