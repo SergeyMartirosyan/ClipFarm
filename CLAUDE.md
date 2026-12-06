@@ -50,7 +50,7 @@ restarting the worker so you don't throw away a long job without telling the gro
 .venv/bin/python -m clipfarm.cli youtube-login       # interactive: the owner pastes a URL back
 .venv/bin/python -m clipfarm.cli tiktok-login        # interactive, same idea
 .venv/bin/python -m clipfarm.cli make-cover data/art.jpg       # the fixed YouTube thumbnail
-.venv/bin/pytest -q                                  # tests (~200, about 90 s)
+.venv/bin/pytest -q                                  # tests (~200, 1.5-3 min); see the note below
 ```
 
 ## Rules
@@ -77,6 +77,10 @@ restarting the worker so you don't throw away a long job without telling the gro
 **Fine without asking**
 - Reading code, logs, `check`, `git status`/`git log`/`git diff`, `git pull`, running tests,
   `section` download tests, `ig-diagnose`, restarting the bot, `retry-failed` for posts that failed.
+- Running the tests, **but only if `tests/conftest.py` exists**. It keeps them off the real
+  `.env` and `data/`. Without it (29 Nov 2026, jobs #65–#68) the tests claimed real queued jobs and
+  deleted the download the worker was busy with. Never remove that file. If it's missing, don't run
+  `pytest` here.
 
 ## Known issues and how they look
 

@@ -45,6 +45,9 @@ def _base_opts(cookies: str) -> dict[str, Any]:
         "fragment_retries": 10,
         "concurrent_fragment_downloads": 4,
     }
+    # YouTube PO tokens come from the bgutil plugin + its server on 127.0.0.1:4416
+    # (deploy/clipfarm-pot.service). yt-dlp's default clients are kept on purpose: on 2026-11-30
+    # "mweb" offered only 360p for a long livestream VOD, the defaults 1080p60.
     if cookies:
         opts["cookiefile"] = cookies
     return opts

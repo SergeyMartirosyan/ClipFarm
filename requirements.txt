@@ -8,6 +8,8 @@ python-telegram-bot>=21.0
 
 # Download + transcription
 yt-dlp>=2025.1.1
+# YouTube PO tokens; must match the bgutil server version (clipfarm-pot service)
+bgutil-ytdlp-pot-provider==2.0.2
 faster-whisper>=1.1
 
 # Game-sound tagging (YAMNet on TensorFlow Lite)
