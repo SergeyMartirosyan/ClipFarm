@@ -64,7 +64,7 @@ restarting the worker so you don't throw away a long job without telling the gro
 - Delete `data/clipfarm.db`, `data/clips/`, the token files, or run `git reset --hard` /
   `git clean` / `git checkout -- .` on the server (they would destroy data or local fixes).
 - `git push` from the server, or commit there, unless the owner asks. Code changes normally arrive
-  with `git pull` from the branch `ccr-88cfe239-u91cgv`.
+  with `git pull` from the branch `claude/friendly-mccarthy-bxlhi6`.
 - Reboot the machine, change firewall/SSH settings, or touch other services on this machine
   (e.g. `aua-register`, minecraft) unless asked.
 

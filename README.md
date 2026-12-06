@@ -57,7 +57,7 @@ Telegram link ─► yt-dlp ─► transcript ─► signals + LLM judge ─► 
 On an Ubuntu 22.04/24.04 VM (Oracle Cloud Ampere A1 works):
 
 ```bash
-git clone -b ccr-88cfe239-u91cgv https://github.com/SergeyMartirosyan/ClipFarm.git
+git clone -b claude/friendly-mccarthy-bxlhi6 https://github.com/SergeyMartirosyan/ClipFarm.git
 cd ClipFarm
 ./deploy/setup.sh                       # ffmpeg, Python env, models, systemd services
 nano .env                               # paste your keys (see below)
