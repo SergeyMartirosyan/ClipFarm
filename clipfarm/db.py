@@ -86,6 +86,15 @@ CREATE TABLE IF NOT EXISTS posts (
     UNIQUE (clip_id, platform)
 );
 
+-- Clipping campaigns (Content Rewards etc.): tags their posts must carry, where to submit them.
+CREATE TABLE IF NOT EXISTS campaigns (
+    name         TEXT PRIMARY KEY,
+    url          TEXT NOT NULL DEFAULT '',
+    tags         TEXT NOT NULL DEFAULT '',
+    deadline_min INTEGER NOT NULL DEFAULT 30,
+    created_at   REAL NOT NULL
+);
+
 -- Latest numbers per published post, read back from the platform by the poster (analytics.py).
 CREATE TABLE IF NOT EXISTS post_stats (
     post_id      INTEGER PRIMARY KEY REFERENCES posts(id),
@@ -161,9 +170,15 @@ class Database:
                 con.execute("ALTER TABLE jobs ADD COLUMN user_id INTEGER")
             if "user_name" not in job_cols:
                 con.execute("ALTER TABLE jobs ADD COLUMN user_name TEXT NOT NULL DEFAULT ''")
-            for col, decl in (("range_start", "REAL"), ("range_end", "REAL"), ("part_label", "TEXT NOT NULL DEFAULT ''")):
+            for col, decl in (("range_start", "REAL"), ("range_end", "REAL"), ("part_label", "TEXT NOT NULL DEFAULT ''"),
+                              ("campaign", "TEXT NOT NULL DEFAULT ''"), ("post_tags", "TEXT NOT NULL DEFAULT ''")):
                 if col not in job_cols:
                     con.execute(f"ALTER TABLE jobs ADD COLUMN {col} {decl}")
+            post_cols = {r[1] for r in con.execute("PRAGMA table_info(posts)")}
+            for col, decl in (("submitted_at", "REAL"), ("submitted_by", "TEXT NOT NULL DEFAULT ''"),
+                              ("reminded_at", "REAL")):
+                if col not in post_cols:
+                    con.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -182,13 +197,15 @@ class Database:
 
     def add_job(self, url: str, chat_id: int | None = None, status: str = QUEUED,
                 user_id: int | None = None, user_name: str = "",
-                range_start: float | None = None, range_end: float | None = None, part_label: str = "") -> int:
+                range_start: float | None = None, range_end: float | None = None, part_label: str = "",
+                campaign: str = "", post_tags: str = "") -> int:
         now = time.time()
         with self.connect() as con:
             cur = con.execute(
                 "INSERT INTO jobs (url, chat_id, status, user_id, user_name, range_start, range_end, part_label, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (url, chat_id, status, user_id, user_name, range_start, range_end, part_label, now, now),
+                "campaign, post_tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (url, chat_id, status, user_id, user_name, range_start, range_end, part_label, campaign, post_tags,
+                 now, now),
             )
             return int(cur.lastrowid)
 
@@ -404,6 +421,54 @@ class Database:
         at the very last call, so a retry rarely duplicates)."""
         with self.connect() as con:
             return con.execute("UPDATE posts SET status = 'scheduled' WHERE status = 'posting'").rowcount
+
+    # ---- campaigns --------------------------------------------------------------------
+
+    def set_campaign(self, name: str, url: str, tags: str, deadline_min: int = 30) -> None:
+        with self.connect() as con:
+            con.execute(
+                "INSERT INTO campaigns (name, url, tags, deadline_min, created_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET url = excluded.url, tags = excluded.tags, "
+                "deadline_min = excluded.deadline_min",
+                (name, url, tags, deadline_min, time.time()),
+            )
+
+    def get_campaign(self, name: str) -> sqlite3.Row | None:
+        with self.connect() as con:
+            return con.execute("SELECT * FROM campaigns WHERE name = ?", (name,)).fetchone()
+
+    def list_campaigns(self) -> list[sqlite3.Row]:
+        with self.connect() as con:
+            return con.execute("SELECT * FROM campaigns ORDER BY name").fetchall()
+
+    def delete_campaign(self, name: str) -> bool:
+        with self.connect() as con:
+            return con.execute("DELETE FROM campaigns WHERE name = ?", (name,)).rowcount == 1
+
+    def mark_submitted(self, post_id: int, by: str, now: float | None = None) -> bool:
+        """False when it was already marked (by someone else, or a double tap)."""
+        with self.connect() as con:
+            return con.execute(
+                "UPDATE posts SET submitted_at = ?, submitted_by = ? WHERE id = ? AND submitted_at IS NULL",
+                (now or time.time(), by, post_id),
+            ).rowcount == 1
+
+    def posts_to_remind(self, now: float) -> list[sqlite3.Row]:
+        """Campaign posts not marked as submitted whose deadline is close: 10 minutes before it (half
+        way for short deadlines), and only while it hasn't passed. Each is reminded once."""
+        with self.connect() as con:
+            return con.execute(
+                "SELECT posts.*, jobs.campaign AS campaign, COALESCE(campaigns.deadline_min, 30) AS deadline_min, "
+                "COALESCE(campaigns.url, '') AS campaign_url FROM posts "
+                "JOIN clips ON clips.id = posts.clip_id JOIN jobs ON jobs.id = clips.job_id "
+                "LEFT JOIN campaigns ON campaigns.name = jobs.campaign "
+                "WHERE posts.status = 'posted' AND jobs.campaign != '' AND posts.submitted_at IS NULL "
+                "AND posts.reminded_at IS NULL AND COALESCE(posts.url, '') != '' AND posts.posted_at IS NOT NULL "
+                "AND posts.posted_at + COALESCE(campaigns.deadline_min, 30) * 60 > ? "
+                "AND posts.posted_at + MAX(COALESCE(campaigns.deadline_min, 30) * 60 - 600, "
+                "COALESCE(campaigns.deadline_min, 30) * 30) <= ?",
+                (now, now),
+            ).fetchall()
 
     # ---- post stats -----------------------------------------------------------------
 

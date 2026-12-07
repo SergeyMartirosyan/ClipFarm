@@ -55,6 +55,9 @@ def job_text(job: Mapping[str, Any], detail: str = "", extra: str = "") -> str:
     if job["source_title"]:
         lines.append(job["source_title"])
     lines.append(job["url"])
+    campaign, tags = _get(job, "campaign"), _get(job, "post_tags")
+    if campaign or tags:
+        lines.append("🎯 " + " · ".join(x for x in (f"campaign {campaign}" if campaign else "", tags) if x))
     if status == "failed" and job["error"]:
         lines.append(f"\nReason: {job['error'][:500]}")
     if extra:
@@ -216,9 +219,11 @@ HELP = (
     "/queue: recent jobs and their status\n"
     "/stats: clip counts and this month's fallback spend\n"
     "/schedule: upcoming posts\n"
-    "/views [days]: how posted clips are doing (views, % watched, what works best)\n\n"
+    "/views [days]: how posted clips are doing (views, % watched, what works best)\n"
+    "/campaigns: clipping campaigns; add one with /campaign add <name> <link> #tag [deadline:30]\n\n"
     "In a group, just paste the link. To change a title, tap ✏️ and reply to the bot's question.\n"
     "Only part of a long stream: add a time range after the link, e.g. <link> 1:30:00-3:30:00.\n"
+    "For a campaign: <link> campaign:core #lacy (its clips get the campaign's tags + #lacy, and a submit reminder).\n"
     "Long streams are split into parts automatically; very long ones are scouted for their best hours.\n"
     "/chatid: show this chat's id (for TELEGRAM_CHAT_ID)"
 )

@@ -180,19 +180,29 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await msg.reply_text("Send me a video link (YouTube, Twitch VOD, Kick, …). /start for help.")
         return
 
-    from . import longform
+    from . import campaigns, longform
 
     for n, url in enumerate(urls):
-        # Text between this link and the next may hold a time range: "<link> 1:30:00-3:30:00".
+        # Text between this link and the next may hold a time range: "<link> 1:30:00-3:30:00",
+        # and a campaign with extra tags: "<link> campaign:core #lacy".
         after = text.split(url, 1)[1]
         if n + 1 < len(urls):
             after = after.split(urls[n + 1], 1)[0]
+        name, link_tags = campaigns.link_options(after)
+        camp = db.get_campaign(name) if name else None
+        if name and camp is None:
+            known = ", ".join(r["name"] for r in db.list_campaigns()) or "none yet"
+            await msg.reply_text(f"⚠️ No campaign called '{name}' (known: {known}), so I didn't queue this link. "
+                                 "Add it with /campaign add, or fix the name.", disable_web_page_preview=True)
+            continue
+        post_tags = campaigns.merge_tags(camp["tags"] if camp else "", " ".join(link_tags))
         rng = longform.parse_range(after, url, default_len=getattr(cfg, "part_hours", 2.0) * 3600)
         chat = report_chat(cfg, msg.chat_id)
         # 'new' until the status message exists, so the worker can't claim the job and post a
         # second status message while Telegram is slow to answer this reply.
         job_id = db.add_job(url, chat, status=dbm.NEW, user_id=user.id, user_name=display_name(user),
-                            range_start=rng[0] if rng else None, range_end=rng[1] if rng else None)
+                            range_start=rng[0] if rng else None, range_end=rng[1] if rng else None,
+                            campaign=name or "", post_tags=post_tags)
         pos = db.queue_position(job_id)
         shown = dict(db.get_job(job_id)) | {"status": dbm.QUEUED}
         detail = "next up" if pos <= 1 else f"position {pos}"
@@ -206,6 +216,65 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             message_id = sent.message_id
         finally:
             db.update_job(job_id, status=dbm.QUEUED, status_message_id=message_id)
+
+
+async def cmd_campaign(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/campaign add <name> <link> #tag … [deadline:30] · /campaign remove <name> · /campaigns"""
+    from . import campaigns
+
+    db = _db(ctx)
+    args = list(ctx.args or [])
+    sub = args[0].lower() if args else "list"
+    if sub == "add":
+        try:
+            name, url, tags, deadline = campaigns.parse_add(args[1:])
+        except ValueError as exc:
+            await update.effective_message.reply_text(f"⚠️ {exc}")
+            return
+        existed = db.get_campaign(name) is not None
+        db.set_campaign(name, url, tags, deadline)
+        await update.effective_message.reply_text(
+            f"{'Updated' if existed else 'Added'} campaign {name}: {tags or '(no tags)'}, submit within {deadline} min.\n"
+            f"Use it like: <link> campaign:{name} #streamer", disable_web_page_preview=True)
+        return
+    if sub in ("remove", "delete", "rm"):
+        name = args[1].lower() if len(args) > 1 else ""
+        ok = bool(name) and db.delete_campaign(name)
+        await update.effective_message.reply_text(
+            f"Removed campaign {name}. Links already queued keep their tags." if ok else f"No campaign called '{name}'.")
+        return
+    rows = db.list_campaigns()
+    if not rows:
+        await update.effective_message.reply_text(
+            "No campaigns yet. Add one:\n/campaign add core <campaign link> #fortnite deadline:30")
+        return
+    await update.effective_message.reply_text(
+        "Campaigns:\n" + "\n".join(campaigns.describe(r) for r in rows)
+        + "\n\nUse: <link> campaign:<name> #streamer · remove: /campaign remove <name>",
+        disable_web_page_preview=True)
+
+
+async def on_submitted(q, ctx: ContextTypes.DEFAULT_TYPE, post_id: int) -> None:
+    """✅ Submitted under a campaign post: remember it (no more reminders) and say who did it."""
+    db = _db(ctx)
+    post = db.get_post(post_id)
+    if post is None:
+        await q.answer("Post not found.")
+        return
+    who = display_name(q.from_user)
+    if not db.mark_submitted(post_id, who):
+        post = db.get_post(post_id)
+        await q.answer(f"Already marked as submitted{' by ' + post['submitted_by'] if post['submitted_by'] else ''}.")
+    else:
+        await q.answer("Marked as submitted 👍")
+    try:
+        text = (q.message.text or "") if q.message else ""
+        if text and "✅ Submitted" not in text:
+            await q.edit_message_text(f"{text}\n✅ Submitted ({who})", disable_web_page_preview=True)
+        else:
+            await q.edit_message_reply_markup(reply_markup=None)
+    except BadRequest as exc:
+        log.info("Couldn't update the submit message: %s", exc)
 
 
 async def cmd_chatid(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -224,6 +293,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer("Use the buttons in the group.", show_alert=True)
         return
     db = _db(ctx)
+    if (q.data or "").startswith("sub:"):
+        try:
+            await on_submitted(q, ctx, int(q.data.split(":", 1)[1]))
+        except ValueError:
+            await q.answer()
+        return
     try:
         action, raw_id, *rest = (q.data or "").split(":")
         clip = db.get_clip(int(raw_id))
@@ -430,6 +505,7 @@ def main() -> None:
     app.add_handler(CommandHandler("stats", cmd_stats, filters=owner))
     app.add_handler(CommandHandler("schedule", cmd_schedule, filters=owner))
     app.add_handler(CommandHandler("views", cmd_views, filters=owner))
+    app.add_handler(CommandHandler(["campaign", "campaigns"], cmd_campaign, filters=owner))
     app.add_handler(MessageHandler(owner & filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(CallbackQueryHandler(on_button))
 

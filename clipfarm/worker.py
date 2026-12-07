@@ -177,7 +177,8 @@ class Worker:
         n = len(parts)
         ids = [
             self.db.add_job(job["url"], job["chat_id"], status=dbm.QUEUED, user_id=job["user_id"],
-                            user_name=job["user_name"], range_start=a, range_end=b, part_label=f"part {i}/{n}")
+                            user_name=job["user_name"], range_start=a, range_end=b, part_label=f"part {i}/{n}",
+                            campaign=job["campaign"], post_tags=job["post_tags"])
             for i, (a, b) in enumerate(parts, start=1)
         ]
         self.db.update_job(job["id"], status=dbm.DONE)

@@ -201,6 +201,29 @@ Clip times shown in Telegram are always times in the full stream.
 - `data/clips/job-N/clip-XX.mp4` (+ `.preview.mp4`): kept `LOCAL_RETENTION_DAYS` days for posting.
 - R2 `clips/YYYY-MM-DD/job-N/clip-XX.mp4` + `.json` metadata: deleted after `R2_RETENTION_DAYS` days (the worker runs cleanup every 6 h).
 
+## Clipping campaigns
+
+For paid clipping campaigns (Content Rewards etc.) that want certain hashtags and a link submitted
+soon after posting. Add a campaign once in Telegram:
+
+```
+/campaign add core https://contentrewards.com/c/campaigns/... #fortnite deadline:30
+```
+
+then send links for it with `campaign:<name>` and any extra tags (e.g. the streamer):
+
+```
+https://www.twitch.tv/videos/2951372661 0:00:00-3:00:00 campaign:core #lacy
+```
+
+That stream's clips (all its parts) carry `#fortnite #lacy` in every post: in the caption and at
+the end of the YouTube title (the title is shortened, never the tags). Other clips don't get them.
+When such a clip goes out, the poster's `📤 Posted` message adds *"🎯 Submit to campaign core by
+14:32 (30 min) → link"* with a **✅ Submitted** button; 10 minutes before the deadline it reminds
+once if nobody tapped it. `/campaigns` lists them, `/campaign remove <name>` deletes one (links
+already queued keep their tags). TikTok drafts get the note without a deadline: the clock starts
+when the draft is published in the app.
+
 ## Stats
 
 The poster reads the numbers of every posted clip back from the platforms (every `STATS_EVERY_HOURS`,
@@ -251,6 +274,7 @@ clipfarm/
 ├── storage.py       R2 upload + retention, local cleanup
 ├── poster.py        publishes approved clips at their slots, reads their stats back
 ├── analytics.py     post stats: collecting, /views report, CSV
+├── campaigns.py     clipping campaigns: tags per link, submit prompt
 ├── publish/
 │   ├── schedule.py    posting slots
 │   ├── instagram.py   Instagram Reels client

@@ -23,7 +23,7 @@ plus a hook-free master for swapping text) → Telegram.
 
 | Service | What it does |
 |---|---|
-| `clipfarm-bot` | Telegram bot in the group: links in, ✅ Post / ✏️ / ⏭ / 1️⃣2️⃣3️⃣ buttons, /queue /stats /schedule /views |
+| `clipfarm-bot` | Telegram bot in the group: links in, ✅ Post / ✏️ / ⏭ / 1️⃣2️⃣3️⃣ buttons, /queue /stats /schedule /views /campaigns |
 | `clipfarm-worker` | Processes jobs one at a time (download → clips). A job can run for an hour or more |
 | `clipfarm-poster` | Publishes approved clips at their scheduled slots, reports in Telegram, reads post stats back |
 
@@ -102,12 +102,15 @@ restarting the worker so you don't throw away a long job without telling the gro
   `~/bgutil-pot/server`, unit file `deploy/clipfarm-pot.service`); its version must match the
   `bgutil-ytdlp-pot-provider` pin in requirements.txt. Not installed by `deploy/setup.sh`.
 - **TikTok**: posts arrive as drafts in the TikTok app inbox until TikTok audits the app.
+- **Campaigns**: `<link> campaign:core #lacy` gives that link's clips the campaign's tags (set with
+  `/campaign add`) plus `#lacy`, and a "submit by HH:MM" prompt + one reminder after posting.
+  Reach campaigns ban after one rule break: never post campaign clips without their required tags.
 - **Long streams**: split into parts automatically; a part that failed can be resent as
   `<link> 2:00:00-4:01:00` in the group.
 
 ## Where things are
 
-- `data/clipfarm.db` (SQLite: jobs, clips, posts, post_stats, kv), `data/clips/job-N/try-M/clip-XX.mp4`
+- `data/clipfarm.db` (SQLite: jobs, clips, posts, post_stats, campaigns, kv), `data/clips/job-N/try-M/clip-XX.mp4`
   (+ `.preview.mp4`, `.base.mp4` hook-free master), `data/work/` (downloads, transcripts),
   `data/cover.jpg`, token files. Local clips are deleted after `LOCAL_RETENTION_DAYS`.
 - Website for TikTok/Instagram cover: Cloudflare (`losclipos.sergeymartirosyan7438.workers.dev`),
