@@ -56,9 +56,25 @@ def test_full_pipeline(tmp_path, monkeypatch, source_video):
     presets = tmp_path / "presets.json"
     presets.write_text(json.dumps({"teststreamer": {"cam": [0.0, 0.6, 0.25, 0.4], "game": [0.2, 0, 0.6, 1.0]}}))
     monkeypatch.setenv("PRESETS_PATH", str(presets))
-    cfg = dataclasses.replace(load_config(env_file=str(tmp_path / "none.env")), clips_per_video=2)
+    # With R2 on (as on the server): job #79 died here, the upload key needed the job's attempt.
+    cfg = dataclasses.replace(load_config(env_file=str(tmp_path / "none.env")), clips_per_video=2,
+                              r2_account_id="a", r2_access_key_id="k", r2_secret_access_key="s", r2_bucket="b")
     db = dbm.Database(cfg.db_path)
     job_id = db.add_job("https://example.com/v")
+    uploaded = []
+
+    class FakeR2:
+        def __init__(self, cfg):
+            pass
+
+        def upload(self, path, key, content_type):
+            uploaded.append(key)
+            return f"https://r2.example/{key}"
+
+        def upload_json(self, data, key):
+            uploaded.append(key)
+
+    monkeypatch.setattr(run, "R2", FakeR2)
 
     def fake_download(url, workdir, cookies="", section=None):
         workdir.mkdir(parents=True, exist_ok=True)
@@ -89,7 +105,7 @@ def test_full_pipeline(tmp_path, monkeypatch, source_video):
     statuses, clips = [], []
     result = run.process(
         "https://example.com/v", job_id, cfg, transcriber=StubTranscriber(), db=db,
-        on_status=lambda s, d: statuses.append(s), on_clip=clips.append,
+        on_status=lambda s, d: statuses.append(s), on_clip=clips.append, attempt=2,
     )
 
     assert statuses[:4] == ["downloading", "transcribing", "analyzing", "rendering"]
@@ -113,7 +129,8 @@ def test_full_pipeline(tmp_path, monkeypatch, source_video):
     assert second.base_path and probe(second.base_path).height == 1920 and first.base_path is None
     # Work directory is cleaned up; final clips are kept.
     assert not (cfg.work_dir / f"job-{job_id}").exists()
-    assert (cfg.clips_dir / f"job-{job_id}" / "try-1" / "clip-01.mp4").exists()
+    assert (cfg.clips_dir / f"job-{job_id}" / "try-2" / "clip-01.mp4").exists()
+    assert len(uploaded) == 4 and all(f"job-{job_id}/try-2/clip-0" in k for k in uploaded)
 
 
 def test_blur_layout_render(tmp_path, source_video):

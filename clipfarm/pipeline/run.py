@@ -149,7 +149,8 @@ def process(
     workdir.mkdir(parents=True, exist_ok=True)
     outdir.mkdir(parents=True, exist_ok=True)
     try:
-        result = _process(url, job_id, cfg, workdir, outdir, transcriber, db, on_status, on_clip, on_source, section)
+        result = _process(url, job_id, cfg, workdir, outdir, transcriber, db, on_status, on_clip, on_source, section,
+                          attempt)
     except BaseException:
         # Keep the (possibly multi-GB) download: sending the same link again skips re-downloading.
         # Old leftovers are removed by the regular cleanup.
@@ -177,7 +178,8 @@ def work_dir_for(cfg, url: str) -> Path:
     return cfg.work_dir / ("src-" + hashlib.sha1(url.strip().encode()).hexdigest()[:12])
 
 
-def _process(url, job_id, cfg, workdir, outdir, transcriber, db, on_status, on_clip, on_source, section=None):
+def _process(url, job_id, cfg, workdir, outdir, transcriber, db, on_status, on_clip, on_source, section=None,
+             attempt: int = 1):
     # 1. Download -------------------------------------------------------------
     from ..longform import hms
 
