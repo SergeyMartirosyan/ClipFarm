@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 # Claude Haiku 5.5 list price, USD per million tokens (prompts up to 100K tokens).
 HAIKU_PRICE_IN = 0.10
 HAIKU_PRICE_OUT = 0.50
+CLAUDE_MAX_TOKENS = 64000
 
 CLIP_SCHEMA: dict = {
     "type": "object",
@@ -431,14 +432,18 @@ class Judge:
         list of content blocks (text + images)."""
         import anthropic
 
-        client = anthropic.Anthropic(api_key=self.cfg.anthropic_api_key, timeout=300)
-        resp = client.messages.create(
+        # Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens: 16k was
+        # not enough for 18 clips with 3 texts each (job #77). Streaming allows a big limit
+        # without HTTP timeouts; a whole judge reply stays far below it (~$0.03 at most).
+        client = anthropic.Anthropic(api_key=self.cfg.anthropic_api_key, timeout=600)
+        with client.messages.stream(
             model=self.cfg.fallback_model,
-            max_tokens=16000,
+            max_tokens=CLAUDE_MAX_TOKENS,
             system=system,
             messages=[{"role": "user", "content": content}],
             output_config={"format": {"type": "json_schema", "schema": schema}},
-        )
+        ) as stream:
+            resp = stream.get_final_message()
         cost = (resp.usage.input_tokens * HAIKU_PRICE_IN + resp.usage.output_tokens * HAIKU_PRICE_OUT) / 1e6
         if self.db is not None:
             self.db.record_llm_usage(

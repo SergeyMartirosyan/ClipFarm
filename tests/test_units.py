@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -249,6 +250,42 @@ def test_judge_respects_fallback_cap(tmp_path, monkeypatch):
     with pytest.raises(jm.JudgeBudgetExceeded):
         j.pick(**PICK)
 
+
+
+def test_claude_fallback_streams_with_room_for_thinking(tmp_path, monkeypatch):
+    """Job #77: 18 clips + Haiku's thinking overflowed max_tokens=16000 and the reply was thrown away."""
+    import anthropic
+
+    jm, j, db = _judge(tmp_path, monkeypatch)
+    seen = {}
+
+    class Stream:
+        def __init__(self, stop="end_turn"):
+            self.stop = stop
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return SimpleNamespace(stop_reason=self.stop, content=[SimpleNamespace(type="text", text=GOOD)],
+                                   usage=SimpleNamespace(input_tokens=100_000, output_tokens=40_000))
+
+    def stream(**kw):
+        seen.update(kw)
+        return Stream()
+
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+    assert j.claude_json("sys", "prompt", CLIP_SCHEMA) == GOOD
+    assert seen["max_tokens"] >= 64000 and seen["output_config"]["format"]["schema"] is CLIP_SCHEMA
+    assert db.spend_this_month("anthropic") == pytest.approx((100_000 * 0.10 + 40_000 * 0.50) / 1e6)
+
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: SimpleNamespace(
+        messages=SimpleNamespace(stream=lambda **kw: Stream("max_tokens"))))
+    with pytest.raises(jm.JudgeError, match="cut off"):
+        j.claude_json("sys", "prompt", CLIP_SCHEMA)
 
 # --- config + gemini model picking ---------------------------------------------------------------
 
